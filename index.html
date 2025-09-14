@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>three.js vr - roller coaster</title>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, user-scalable=no"
+    />
+    <link type="text/css" rel="stylesheet" href="main.css" />
+  </head>
+  <body>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.156.1/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.156.1/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module">
+      import * as THREE from "three";
+      import { GUI } from "three/addons/libs/lil-gui.module.min.js";
+      import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
+      import {
+        RollerCoasterGeometry,
+        RollerCoasterShadowGeometry,
+        RollerCoasterLiftersGeometry,
+        TreesGeometry,
+        SkyGeometry,
+      } from "three/addons/misc/RollerCoaster.js";
+
+      let mesh, material, geometry;
+
+      let controls;
+
+      // GUI Parameters
+      const params = {
+        amplitude: 30,
+        speed: 0.00004,
+      };
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setAnimationLoop(animate);
+      renderer.xr.enabled = true;
+      renderer.xr.setReferenceSpaceType("local");
+      document.body.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xf0f0ff);
+
+      const light = new THREE.HemisphereLight(0xfff0f0, 0x60606, 3);
+      light.position.set(1, 1, 1);
+      scene.add(light);
+
+      const train = new THREE.Object3D();
+      scene.add(train);
+
+      const camera = new THREE.PerspectiveCamera(
+        50,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        500
+      );
+      train.add(camera);
+
+      // Add pointer lock controls for desktop (non-VR)
+      controls = new PointerLockControls(camera, renderer.domElement);
+
+      document.body.addEventListener("click", function () {
+        controls.lock();
+      });
+
+      controls.addEventListener("lock", function () {
+        gui.hide();
+      });
+
+      controls.addEventListener("unlock", function () {
+        // Show the GUI when pointer lock is released (e.g., by pressing Esc)
+        gui.show();
+      });
+
+      // Environment
+      geometry = new THREE.PlaneGeometry(500, 500, 15, 15);
+      geometry.rotateX(-Math.PI / 2);
+
+      const positions = geometry.attributes.position.array;
+      const vertex = new THREE.Vector3();
+
+      for (let i = 0; i < positions.length; i += 3) {
+        vertex.fromArray(positions, i);
+        vertex.x += Math.random() * 10 - 5;
+        vertex.z += Math.random() * 10 - 5;
+        const distance = vertex.distanceTo(scene.position) / 5 - 25;
+        vertex.y = Math.random() * Math.max(0, distance);
+        vertex.toArray(positions, i);
+      }
+
+      geometry.computeVertexNormals();
+
+      material = new THREE.MeshLambertMaterial({ color: 0x407000 });
+      mesh = new THREE.Mesh(geometry, material);
+      scene.add(mesh);
+
+      geometry = new TreesGeometry(mesh);
+      material = new THREE.MeshBasicMaterial({
+        side: THREE.DoubleSide,
+        vertexColors: true,
+      });
+      mesh = new THREE.Mesh(geometry, material);
+      scene.add(mesh);
+
+      geometry = new SkyGeometry();
+      material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      mesh = new THREE.Mesh(geometry, material);
+      scene.add(mesh);
+      
+      // Track curve
+      const PI2 = Math.PI * 2;
+      const curve = (() => {
+        const vector = new THREE.Vector3();
+        const vector2 = new THREE.Vector3();
+        return {
+          getPointAt: (t) => {
+            t = t * PI2;
+            const x = Math.sin(t * 3) * Math.cos(t * 4) * 50;
+            // The 'y' component now uses amplitude to scale the hills
+            const y = (Math.sin(t * 5) + Math.cos(t * 7)) * (params.amplitude / 2.5) + 40;
+            const z = Math.sin(t) * Math.sin(t * 4) * 50;
+            return vector.set(x, y, z).multiplyScalar(2);
+          },
+          getTangentAt: function (t) {
+            const delta = 0.0001;
+            const t1 = Math.max(0, t - delta);
+            const t2 = Math.min(1, t + delta);
+            return vector2
+              .copy(this.getPointAt(t2))
+              .sub(this.getPointAt(t1))
+              .normalize();
+          },
+        };
+      })();
+
+      // Create the initial roller coaster
+      let coaster_track, coaster_lifters, coaster_shadow;
+      createRollerCoaster();
+
+      const funfairs = [];
+
+      // Funfair objects
+      geometry = new THREE.CylinderGeometry(10, 10, 5, 15);
+      material = new THREE.MeshLambertMaterial({ color: 0xff8080 });
+      mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(-80, 10, -70);
+      mesh.rotation.x = Math.PI / 2;
+      scene.add(mesh);
+      funfairs.push(mesh);
+
+      geometry = new THREE.CylinderGeometry(5, 6, 4, 10);
+      material = new THREE.MeshLambertMaterial({ color: 0x8080ff });
+      mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(50, 2, 30);
+      scene.add(mesh);
+      funfairs.push(mesh);
+
+      // GUI Setup
+      const gui = new GUI();
+      gui.add(params, "amplitude", 10, 80).name("Track Amplitude");
+      gui.add(params, "speed", 0.00001, 0.0002).name("Cart Speed");
+      // We need to re-generate the geometry if the amplitude changes
+      gui.onChange(recreateRollerCoaster);
+
+      window.addEventListener("resize", onWindowResize);
+      function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      function createRollerCoaster() {
+        const geometry_track = new RollerCoasterGeometry(curve, 1500);
+        const material_track = new THREE.MeshPhongMaterial({ vertexColors: true });
+        coaster_track = new THREE.Mesh(geometry_track, material_track);
+        scene.add(coaster_track);
+
+        const geometry_lifters = new RollerCoasterLiftersGeometry(curve, 100);
+        const material_lifters = new THREE.MeshPhongMaterial();
+        coaster_lifters = new THREE.Mesh(geometry_lifters, material_lifters);
+        coaster_lifters.position.y = 0.1;
+        scene.add(coaster_lifters);
+
+        const geometry_shadow = new RollerCoasterShadowGeometry(curve, 500);
+        const material_shadow = new THREE.MeshBasicMaterial({
+          color: 0x305000,
+          depthWrite: false,
+          transparent: true,
+        });
+        coaster_shadow = new THREE.Mesh(geometry_shadow, material_shadow);
+        coaster_shadow.position.y = 0.1;
+        scene.add(coaster_shadow);
+      }
+
+      function recreateRollerCoaster() {
+        // Remove old coaster parts from the scene and dispose of their resources
+        if (coaster_track) {
+          scene.remove(coaster_track);
+          coaster_track.geometry.dispose();
+          coaster_track.material.dispose();
+        }
+        if (coaster_lifters) {
+          scene.remove(coaster_lifters);
+          coaster_lifters.geometry.dispose();
+          coaster_lifters.material.dispose();
+        }
+        if (coaster_shadow) {
+          scene.remove(coaster_shadow);
+          coaster_shadow.geometry.dispose();
+          coaster_shadow.material.dispose();
+        }
+        createRollerCoaster();
+      }
+
+      // Train animation
+      const position = new THREE.Vector3();
+      const tangent = new THREE.Vector3();
+      const lookAt = new THREE.Vector3();
+
+      let velocity = 0;
+      let progress = 0;
+      let prevTime = performance.now();
+
+      const up = new THREE.Vector3(0, 1, 0);
+
+      function animate() {
+        const time = performance.now();
+
+        funfairs.forEach((obj) => (obj.rotation.y = time * 0.0004));
+
+        const delta = time - prevTime;
+        progress += velocity;
+        progress = progress % 1;
+
+        position.copy(curve.getPointAt(progress));
+        position.y += 0.3;
+
+        train.position.copy(position);
+
+        tangent.copy(curve.getTangentAt(progress));
+
+        velocity -= tangent.y * 0.0000001 * delta; // gravity
+        velocity = Math.max(params.speed, Math.min(0.0002, velocity));
+
+        // This is the magic part: we set the train's orientation,
+        // and PointerLockControls handles the camera rotation on its own.
+        lookAt.copy(position).add(tangent);
+        train.matrix.lookAt(train.position, lookAt, up);
+        train.quaternion.setFromRotationMatrix(train.matrix);
+
+        renderer.render(scene, camera);
+
+        prevTime = time;
+      }
+    </script>
+  </body>
+</html>
